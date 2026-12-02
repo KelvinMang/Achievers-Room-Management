@@ -402,6 +402,59 @@ function buildAvailCreateLocation(roomId) {
 
 // ===== Board =====
 
+function calendarGuestText(ev) {
+  var parts = [];
+  try {
+    var guests = ev.getGuestList() || [];
+    guests.forEach(function (guest) {
+      parts.push(guest.getName() || "");
+      parts.push(guest.getEmail() || "");
+    });
+  } catch (err) {
+    return "";
+  }
+  return parts.join(" ");
+}
+
+function roomIdFromLabel(text) {
+  var value = String(text || "").trim();
+  if (!value) return null;
+  var availId = matchAvailRoom("", "", value);
+  if (availId) return availId;
+  // Helios room resources are sometimes named just "A" or "Room A".
+  if (/^[A-EGa-eg]$/i.test(value)) return "1309" + value.toUpperCase();
+  var labeled = value.match(/^(?:room|rm)\s*([A-EGa-eg])$/i);
+  if (labeled) return "1309" + String(labeled[1]).toUpperCase();
+  return null;
+}
+
+function roomIdFromGuests(ev) {
+  try {
+    var guests = ev.getGuestList() || [];
+    for (var i = 0; i < guests.length; i++) {
+      var id = roomIdFromLabel(guests[i].getName()) || roomIdFromLabel(guests[i].getEmail());
+      if (id) return id;
+    }
+  } catch (err) {
+    return null;
+  }
+  return null;
+}
+
+function roomFromBoardEvent(title, desc, location, guestText, calendarId, ev) {
+  var extra = [location || "", guestText || ""].join(" ");
+  // Prefer a real room code such as 1309A anywhere in the event, including a booked room resource.
+  var availId = matchAvailRoom(title, desc, extra) || roomIdFromLabel(location) || roomIdFromGuests(ev);
+  if (availId) return formatSearchRoomFromAvailId(availId);
+
+  var fromFields = extractRoomForSearch(title, desc, location, calendarId);
+  if (fromFields && fromFields.raw && fromFields.raw !== "TBC") return fromFields;
+
+  var fromGuest = extractRoom("", guestText || "", "");
+  if (fromGuest && fromGuest.raw && fromGuest.raw !== "TBC") return fromGuest;
+  return { raw: "TBC", formatted: "TBC" };
+}
+
 function buildBoard(params) {
   var day = normalizeDay(params && params.day);
   var range = dayRange(day);
@@ -421,11 +474,13 @@ function buildBoard(params) {
 
     var desc = ev.getDescription() || "";
     var locationField = ev.getLocation() || "";
-    var combinedLower = (title + " " + desc + " " + locationField).toLowerCase();
-    if (isOnline(combinedLower)) return;
-
-    var roomData = extractRoomForSearch(title, desc, locationField, item.id);
-    if (!roomData || !roomData.raw || roomData.raw === "TBC") return;
+    var guestText = calendarGuestText(ev);
+    var combinedLower = (title + " " + desc + " " + locationField + " " + guestText).toLowerCase();
+    var roomData = roomFromBoardEvent(title, desc, locationField, guestText, item.id, ev);
+    var hasRoom = roomData && roomData.raw && roomData.raw !== "TBC";
+    // A booked room stays on the board even if the description also says Online or Zoom.
+    if (!hasRoom && isOnline(combinedLower)) return;
+    if (!hasRoom) return;
 
     var floor = floorFromRoom(roomData.raw);
     if (!floors.hasOwnProperty(floor)) return;
