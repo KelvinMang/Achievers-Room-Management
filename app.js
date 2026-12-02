@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbzmAVtjOB_hfMW3lL7BQZVsBmQexJ7bsiPKadeNNh1Wxmd7GvWzN1ZLsAMIGlqoDE6wiQ/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbyh2rBlq4X5-EHKl_HnaVWhE6u2OIpP3LBc6n8OoE592sVyW1rz7L8T2IVCl1-rL54tng/exec";
 /** Must match keys in Code.gs. Change both sides when rotating. */
 const STAFF_KEY = "achievers-wc-staff-2026";
 const TUTOR_KEY = "achievers-tutor";
