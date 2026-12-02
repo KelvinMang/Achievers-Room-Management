@@ -406,7 +406,13 @@ function buildBoard(params) {
   var day = normalizeDay(params && params.day);
   var range = dayRange(day);
   var floors = { "13": [], "10": [], "8": [] };
-  var events = getEventsForCalendars([WAN_CHAI_CALENDAR_ID], range.start, range.end);
+  // 13/F includes Helios rooms 1309A and 1309B, which are often only on the Helios calendar.
+  var events = getEventsForCalendars(
+    [WAN_CHAI_CALENDAR_ID, HELIOS_13F_CALENDAR_ID],
+    range.start,
+    range.end
+  );
+  var seen = {};
 
   events.forEach(function (item) {
     var ev = item.ev;
@@ -418,11 +424,23 @@ function buildBoard(params) {
     var combinedLower = (title + " " + desc + " " + locationField).toLowerCase();
     if (isOnline(combinedLower)) return;
 
-    var roomData = extractRoom(title, desc, locationField);
+    var roomData = extractRoomForSearch(title, desc, locationField, item.id);
     if (!roomData || !roomData.raw || roomData.raw === "TBC") return;
 
     var floor = floorFromRoom(roomData.raw);
     if (!floors.hasOwnProperty(floor)) return;
+
+    var dedupeKey = [
+      ev.getStartTime() ? ev.getStartTime().getTime() : "",
+      ev.getEndTime() ? ev.getEndTime().getTime() : "",
+      String(roomData.raw || "").toUpperCase(),
+      String(title || "")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim()
+    ].join("|");
+    if (seen[dedupeKey]) return;
+    seen[dedupeKey] = true;
 
     floors[floor].push({
       title: title,
