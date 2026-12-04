@@ -5,7 +5,7 @@
  * Endpoints:
  *   ?mode=board&day=today|tomorrow&key=STAFF_KEY
  *   ?mode=availability&date=yyyy-MM-dd&start=HH:mm&end=HH:mm&key=STAFF_KEY&token=...
- *   POST { action:"loginAvailability", key, password } → { token }
+ *   ?mode=login&key=STAFF_KEY&password=... → { ok, token }
  *   POST { action:"createAvailabilityEvent", key, token, roomId, date, start, end, title, calendars }
  *   ?mode=search&name=...&role=...&day=today|tomorrow&key=STAFF_KEY|TUTOR_KEY
  *
@@ -139,6 +139,15 @@ function doGet(e) {
     var params = (e && e.parameter) || {};
     var mode = String(params.mode || "search").toLowerCase().trim();
     var access = resolveAccess(params);
+
+    if (mode === "login") {
+      return json(
+        loginAvailability({
+          key: params.key,
+          password: params.password
+        })
+      );
+    }
 
     if (mode === "board") {
       if (!access.staff) {
@@ -582,12 +591,12 @@ function buildAvailability(params) {
     });
     var nowStatus = computeNowStatus(todayList, now);
     var dayConflict = roomEventsHaveConflict(dayList);
-    var todayConflict = roomEventsHaveConflict(todayList);
+    var todayConflict = isToday ? dayConflict : roomEventsHaveConflict(todayList);
     if (nowStatus) {
       nowStatus.hasConflict = countEventsAt(todayList, now) > 1;
     }
 
-    return {
+    var room = {
       id: id,
       label: availRoomLabel(id),
       status: overlapping.length ? "busy" : "available",
@@ -595,64 +604,12 @@ function buildAvailability(params) {
       todayHasConflict: todayConflict,
       events: overlapping.map(serializeAvailEvent),
       dayEvents: dayList.map(serializeAvailEvent),
-      todayEvents: todayList.map(serializeAvailEvent),
       now: nowStatus
     };
-  });
-
-  var grid = {};
-  var gridMeta = {};
-  var gridConflict = {};
-  AVAIL_ROOMS.forEach(function (id) {
-    grid[id] = slots.map(function () {
-      return false;
-    });
-    gridMeta[id] = slots.map(function () {
-      return null;
-    });
-    gridConflict[id] = slots.map(function () {
-      return false;
-    });
-
-    var dayList = roomEvents[id] || [];
-    var daySpans = dayList.map(function (ev) {
-      return {
-        ev: ev,
-        start: timeToMinutes(ev.startLabel),
-        end: timeToMinutes(ev.endLabel)
-      };
-    });
-    daySpans.forEach(function (span) {
-      slots.forEach(function (slot, idx) {
-        var slotStart = timeToMinutes(slot);
-        var slotEnd = slotStart + AVAIL_SLOT_MINUTES;
-        if (span.start < slotEnd && span.end > slotStart) {
-          grid[id][idx] = true;
-          if (!gridMeta[id][idx]) {
-            gridMeta[id][idx] = serializeAvailEvent(span.ev);
-          }
-        }
-      });
-    });
-
-    // Conflict only when two bookings truly overlap in time within the slot —
-    // not when back-to-back lessons merely share the same 30-min bucket.
-    slots.forEach(function (slot, idx) {
-      var slotStart = timeToMinutes(slot);
-      var slotEnd = slotStart + AVAIL_SLOT_MINUTES;
-      var hits = [];
-      daySpans.forEach(function (span) {
-        if (span.start < slotEnd && span.end > slotStart) hits.push(span.ev);
-      });
-      for (var i = 0; i < hits.length; i++) {
-        for (var j = i + 1; j < hits.length; j++) {
-          if (availEventsOverlapByMinute(hits[i], hits[j])) {
-            gridConflict[id][idx] = true;
-            return;
-          }
-        }
-      }
-    });
+    // The page rebuilds the grid from dayEvents. Skip the duplicate slot maps,
+    // and skip copying today's events a second time.
+    if (!isToday) room.todayEvents = todayList.map(serializeAvailEvent);
+    return room;
   });
 
   return {
@@ -665,10 +622,7 @@ function buildAvailability(params) {
     gridStart: AVAIL_GRID_START,
     gridEnd: AVAIL_GRID_END,
     rooms: rooms,
-    slots: slots,
-    grid: grid,
-    gridMeta: gridMeta,
-    gridConflict: gridConflict
+    slots: slots
   };
 }
 
