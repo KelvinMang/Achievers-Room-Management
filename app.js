@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbxL7VeMB0wHSeY88Tus-OoYx-ElwAL4-7tzHSM-gmdNMCzhgr5WnbKHAF306mzO_aWrCw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbzRFMKCdgRUCeULz5BtCkkEThGfMxs02-56IzSizmSlfuNVefu7NfJ3Oehhti_7hh-V/exec";
 /** Must match keys in Code.gs. Change both sides when rotating. */
 const STAFF_KEY = "achievers-wc-staff-2026";
 const TUTOR_KEY = "achievers-tutor";
@@ -1800,23 +1800,22 @@ function promptAvailPassword() {
     const password = (input?.value || "").trim();
     if (!password) return;
 
-    if (submitBtn) submitBtn.disabled = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Checking…";
+    }
     if (errEl) {
       errEl.hidden = true;
       errEl.textContent = "";
     }
 
     try {
-      const res = await fetch(API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "loginAvailability",
-          key: STAFF_KEY,
-          password
-        })
-      });
-      const data = await res.json();
+      const data = await fetchJson(
+        `${API_URL}?mode=login` +
+          `&key=${encodeURIComponent(STAFF_KEY)}` +
+          `&password=${encodeURIComponent(password)}`,
+        36000
+      );
       if (!data?.ok || !data?.token) {
         throw new Error(data?.error || "Incorrect password");
       }
@@ -1825,14 +1824,20 @@ function promptAvailPassword() {
       updateAvailAuthUI(true);
       loadAvailability();
     } catch (err) {
+      const raw = (err && err.message) || "";
+      const message = /too long|reach the calendar/i.test(raw)
+        ? "Could not check the password. Please try again."
+        : raw || "Incorrect password";
       if (errEl) {
         errEl.hidden = false;
-        errEl.textContent = err.message || "Incorrect password";
+        errEl.textContent = message;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Unlock";
       }
       input?.focus();
       input?.select();
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
