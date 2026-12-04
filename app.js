@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbyh2rBlq4X5-EHKl_HnaVWhE6u2OIpP3LBc6n8OoE592sVyW1rz7L8T2IVCl1-rL54tng/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbwdosnkjUcmV3Mbinm-S_JSNVOBW0Vz0OERIcd-B-6bEQGnPbupFNmil6gFN42yJ0iMUw/exec";
 /** Must match keys in Code.gs. Change both sides when rotating. */
 const STAFF_KEY = "achievers-wc-staff-2026";
 const TUTOR_KEY = "achievers-tutor";
@@ -13,6 +13,23 @@ const BOARD_FLOORS = ["13", "10", "8"];
 const AVAIL_GRID_START_MIN = 9 * 60;
 const AVAIL_GRID_END_MIN = 21 * 60;
 const AVAIL_PX_PER_MIN = 1.45;
+const API_TIMEOUT_MS = 25000;
+
+async function fetchJson(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    return await res.json();
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      throw new Error("The calendar took too long. Please try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const HELP_PHONE_ACHIEVERS = "+852 5727 1209";
 const HELP_PHONE_HELIOS = "+852 9229 6725";
@@ -1002,8 +1019,7 @@ async function runQuery(query, { nameInput, div, btn, role }) {
       accessQueryParam();
     lastSearchQuery = query;
     lastSearchRole = role || "student";
-    const res = await fetch(url);
-    const data = await res.json();
+    const data = await fetchJson(url);
 
     if (data?.error) {
       div.innerHTML = "";
@@ -1100,7 +1116,7 @@ async function runQuery(query, { nameInput, div, btn, role }) {
     div.appendChild(
       renderEmpty(
         isStudentUi() ? t("errorLoading") : "Error loading data",
-        isStudentUi() ? t("tryAgain") : "Please try again in a moment."
+        (err && err.message) || (isStudentUi() ? t("tryAgain") : "Please try again in a moment.")
       )
     );
     scheduleResultsReset(div);
@@ -1249,8 +1265,9 @@ async function loadBoard({ silent } = {}) {
   if (refreshBtn) refreshBtn.disabled = true;
 
   try {
-    const res = await fetch(`${API_URL}?mode=board${dayQueryParam()}${accessQueryParam()}`);
-    const data = await res.json();
+    const data = await fetchJson(
+      `${API_URL}?mode=board${dayQueryParam()}${accessQueryParam()}`
+    );
 
     if (data?.error || !data || !data.floors) {
       throw new Error(data?.error || "Invalid board payload");
@@ -1279,7 +1296,10 @@ async function loadBoard({ silent } = {}) {
     console.error(err);
     board.innerHTML = "";
     board.appendChild(
-      renderEmpty("Could not load floor board", "Check the Apps Script deploy, then tap Refresh.")
+      renderEmpty(
+        "Could not load floor board",
+        (err && err.message) || "Check the Apps Script deploy, then tap Refresh."
+      )
     );
     if (dateLabel) dateLabel.textContent = "Unavailable";
     scheduleBoardRefresh();
@@ -1839,8 +1859,7 @@ async function loadAvailability(opts = {}) {
       accessQueryParam() +
       availTokenQueryParam();
 
-    const res = await fetch(url);
-    const data = await res.json();
+    const data = await fetchJson(url);
 
     if (data?.authRequired) {
       clearAvailToken();
@@ -1879,7 +1898,8 @@ async function loadAvailability(opts = {}) {
     nowCards.appendChild(
       renderEmpty(
         "Could not load availability",
-        "Set AVAILABILITY_PASSWORD, share Helios + WC calendars with the script account, redeploy, then unlock again."
+        (err && err.message) ||
+          "Set AVAILABILITY_PASSWORD, share Helios + WC calendars with the script account, redeploy, then unlock again."
       )
     );
     return null;

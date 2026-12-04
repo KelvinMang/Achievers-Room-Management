@@ -130,28 +130,37 @@ var PAREN_NOISE = {
 };
 
 function doGet(e) {
-  var params = (e && e.parameter) || {};
-  var mode = String(params.mode || "search").toLowerCase().trim();
-  var access = resolveAccess(params);
+  try {
+    var params = (e && e.parameter) || {};
+    var mode = String(params.mode || "search").toLowerCase().trim();
+    var access = resolveAccess(params);
 
-  if (mode === "board") {
-    if (!access.staff) {
-      return json({ error: "Staff access required", floors: null });
+    if (mode === "board") {
+      if (!access.staff) {
+        return json({ error: "Staff access required", floors: null });
+      }
+      return json(buildBoard(params));
     }
-    return json(buildBoard(params));
+
+    if (mode === "availability") {
+      if (!access.staff) {
+        return json({ error: "Staff access required", authRequired: true, rooms: null });
+      }
+      if (!isValidAvailToken(params && params.token)) {
+        return json({ error: "Password required", authRequired: true, rooms: null });
+      }
+      return json(buildAvailability(params));
+    }
+
+    return json(runSearch(params, access));
+  } catch (err) {
+    return json({
+      error: String((err && err.message) || err || "Calendar request failed"),
+      results: [],
+      choices: [],
+      floors: null
+    });
   }
-
-  if (mode === "availability") {
-    if (!access.staff) {
-      return json({ error: "Staff access required", authRequired: true, rooms: null });
-    }
-    if (!isValidAvailToken(params && params.token)) {
-      return json({ error: "Password required", authRequired: true, rooms: null });
-    }
-    return json(buildAvailability(params));
-  }
-
-  return json(runSearch(params, access));
 }
 
 function doPost(e) {
@@ -1137,15 +1146,164 @@ function dayRange(day) {
 }
 
 function getEventsForCalendars(calendarIds, start, end) {
-  var out = [];
-  calendarIds.forEach(function (id) {
-    var cal = CalendarApp.getCalendarById(id);
-    if (!cal) return;
-    cal.getEvents(start, end).forEach(function (ev) {
-      out.push({ id: id, ev: ev });
+  var cacheKey = eventCacheKey(calendarIds, start, end);
+  var cache = CacheService.getScriptCache();
+  var hit = readEventCache(cache, cacheKey);
+  if (hit) return hit;
+
+  // One calendar scan at a time. Extra clicks wait for that result instead of
+  // stacking more Calendar reads until every request hangs.
+  var lock = LockService.getScriptLock();
+  var locked = false;
+  try {
+    locked = lock.tryLock(15000);
+  } catch (err) {
+    locked = false;
+  }
+  if (!locked) {
+    hit = readEventCache(cache, cacheKey);
+    if (hit) return hit;
+    throw new Error("Calendar is busy. Please try again.");
+  }
+
+  try {
+    hit = readEventCache(cache, cacheKey);
+    if (hit) return hit;
+
+    var snaps = [];
+    (calendarIds || []).forEach(function (id) {
+      var cal = CalendarApp.getCalendarById(id);
+      if (!cal) return;
+      cal.getEvents(start, end).forEach(function (ev) {
+        snaps.push(snapshotCalendarEvent(id, ev));
+      });
     });
+    writeEventCache(cache, cacheKey, snaps);
+    return snaps.map(snapToEventItem);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function eventCacheKey(calendarIds, start, end) {
+  return [
+    "ev3",
+    start && start.getTime ? start.getTime() : "",
+    end && end.getTime ? end.getTime() : "",
+    (calendarIds || []).join(",")
+  ].join("|");
+}
+
+function snapshotCalendarEvent(id, ev) {
+  var title = ev.getTitle() || "";
+  var desc = String(ev.getDescription() || "");
+  if (desc.length > 1200) desc = desc.substring(0, 1200);
+  var location = ev.getLocation() || "";
+  var start = ev.getStartTime();
+  var end = ev.getEndTime();
+  var guests = [];
+  var hasRoom = !!matchAvailRoom(title, desc, location);
+  if (!hasRoom) {
+    var extracted = extractRoom(title, desc, location);
+    hasRoom = !!(extracted && extracted.raw && extracted.raw !== "TBC");
+  }
+  // Guest lookup is slow. Only lessons with no room in the title, description, or location need it.
+  if (!hasRoom) {
+    try {
+      var list = ev.getGuestList() || [];
+      var limit = Math.min(list.length, 8);
+      for (var i = 0; i < limit; i++) {
+        guests.push({
+          name: list[i].getName() || "",
+          email: list[i].getEmail() || ""
+        });
+      }
+    } catch (err) {
+      guests = [];
+    }
+  }
+  return {
+    id: id,
+    title: title,
+    desc: desc,
+    location: location,
+    startMs: start ? start.getTime() : 0,
+    endMs: end ? end.getTime() : 0,
+    guests: guests
+  };
+}
+
+function snapToEventItem(snap) {
+  var guests = (snap.guests || []).map(function (guest) {
+    return {
+      getName: function () {
+        return guest.name || "";
+      },
+      getEmail: function () {
+        return guest.email || "";
+      }
+    };
   });
-  return out;
+  return {
+    id: snap.id,
+    ev: {
+      getTitle: function () {
+        return snap.title || "";
+      },
+      getDescription: function () {
+        return snap.desc || "";
+      },
+      getLocation: function () {
+        return snap.location || "";
+      },
+      getStartTime: function () {
+        return snap.startMs ? new Date(snap.startMs) : null;
+      },
+      getEndTime: function () {
+        return snap.endMs ? new Date(snap.endMs) : null;
+      },
+      getGuestList: function () {
+        return guests;
+      }
+    }
+  };
+}
+
+function readEventCache(cache, key) {
+  try {
+    var raw = cache.get(key);
+    if (!raw) return null;
+    var snaps = JSON.parse(raw);
+    if (!Array.isArray(snaps)) return null;
+    return snaps.map(snapToEventItem);
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeEventCache(cache, key, snaps) {
+  try {
+    var raw = JSON.stringify(snaps || []);
+    if (raw.length > 90000) {
+      raw = JSON.stringify(
+        (snaps || []).map(function (snap) {
+          return {
+            id: snap.id,
+            title: snap.title,
+            desc: String(snap.desc || "").substring(0, 180),
+            location: snap.location,
+            startMs: snap.startMs,
+            endMs: snap.endMs,
+            guests: snap.guests || []
+          };
+        })
+      );
+    }
+    if (raw.length > 95000) return;
+    cache.put(key, raw, 90);
+  } catch (err) {
+    return;
+  }
 }
 
 function json(data) {
