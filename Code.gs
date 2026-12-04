@@ -129,7 +129,10 @@ var PAREN_NOISE = {
   pe: true
 };
 
+var JSONP_CALLBACK = "";
+
 function doGet(e) {
+  JSONP_CALLBACK = sanitizeJsonpCallback(e && e.parameter && e.parameter.callback);
   try {
     var params = (e && e.parameter) || {};
     var mode = String(params.mode || "search").toLowerCase().trim();
@@ -163,7 +166,14 @@ function doGet(e) {
   }
 }
 
+function sanitizeJsonpCallback(value) {
+  var cb = String(value || "");
+  if (/^cb_\d+_\d+$/.test(cb)) return cb;
+  return "";
+}
+
 function doPost(e) {
+  JSONP_CALLBACK = "";
   var body = {};
   try {
     if (e && e.postData && e.postData.contents) {
@@ -1298,9 +1308,13 @@ function writeEventCache(cache, key, snaps) {
 }
 
 function json(data) {
-  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(
-    ContentService.MimeType.JSON
-  );
+  var text = JSON.stringify(data);
+  if (JSONP_CALLBACK) {
+    return ContentService.createTextOutput(JSONP_CALLBACK + "(" + text + ");").setMimeType(
+      ContentService.MimeType.JAVASCRIPT
+    );
+  }
+  return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.JSON);
 }
 
 // ===== Matching =====

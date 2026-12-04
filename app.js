@@ -13,22 +13,36 @@ const BOARD_FLOORS = ["13", "10", "8"];
 const AVAIL_GRID_START_MIN = 9 * 60;
 const AVAIL_GRID_END_MIN = 21 * 60;
 const AVAIL_PX_PER_MIN = 1.45;
-const API_TIMEOUT_MS = 25000;
+const API_TIMEOUT_MS = 90000;
 
-async function fetchJson(url, timeoutMs = API_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    return await res.json();
-  } catch (err) {
-    if (err && err.name === "AbortError") {
-      throw new Error("The calendar took too long. Please try again.");
+let jsonpSeq = 0;
+
+function fetchJson(url, timeoutMs = API_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const cb = `cb_${Date.now()}_${++jsonpSeq}`;
+    const script = document.createElement("script");
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error("The calendar took too long. Please try again.")));
+    }, timeoutMs);
+
+    function finish(done) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      delete window[cb];
+      script.remove();
+      done();
     }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+
+    window[cb] = data => finish(() => resolve(data));
+    script.onerror = () => finish(() => reject(new Error("Could not reach the calendar.")));
+
+    const join = url.includes("?") ? "&" : "?";
+    script.src = `${url}${join}callback=${cb}`;
+    document.head.appendChild(script);
+  });
 }
 
 const HELP_PHONE_ACHIEVERS = "+852 5727 1209";
@@ -1869,7 +1883,7 @@ async function performAvailabilityLoad(opts = {}) {
       accessQueryParam() +
       availTokenQueryParam();
 
-    const data = await fetchJson(url, 50000);
+    const data = await fetchJson(url);
 
     if (data?.authRequired) {
       clearAvailToken();
