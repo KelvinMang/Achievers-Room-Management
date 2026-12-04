@@ -596,14 +596,21 @@ function buildAvailability(params) {
     });
 
     var dayList = roomEvents[id] || [];
-    dayList.forEach(function (ev) {
+    var daySpans = dayList.map(function (ev) {
+      return {
+        ev: ev,
+        start: timeToMinutes(ev.startLabel),
+        end: timeToMinutes(ev.endLabel)
+      };
+    });
+    daySpans.forEach(function (span) {
       slots.forEach(function (slot, idx) {
-        var slotStart = parseDateTimeInTz(dateStr, slot);
-        var slotEnd = new Date(slotStart.getTime() + AVAIL_SLOT_MINUTES * 60 * 1000);
-        if (datesOverlap(ev.start, ev.end, slotStart, slotEnd)) {
+        var slotStart = timeToMinutes(slot);
+        var slotEnd = slotStart + AVAIL_SLOT_MINUTES;
+        if (span.start < slotEnd && span.end > slotStart) {
           grid[id][idx] = true;
           if (!gridMeta[id][idx]) {
-            gridMeta[id][idx] = serializeAvailEvent(ev);
+            gridMeta[id][idx] = serializeAvailEvent(span.ev);
           }
         }
       });
@@ -612,11 +619,11 @@ function buildAvailability(params) {
     // Conflict only when two bookings truly overlap in time within the slot —
     // not when back-to-back lessons merely share the same 30-min bucket.
     slots.forEach(function (slot, idx) {
-      var slotStart = parseDateTimeInTz(dateStr, slot);
-      var slotEnd = new Date(slotStart.getTime() + AVAIL_SLOT_MINUTES * 60 * 1000);
+      var slotStart = timeToMinutes(slot);
+      var slotEnd = slotStart + AVAIL_SLOT_MINUTES;
       var hits = [];
-      dayList.forEach(function (ev) {
-        if (datesOverlap(ev.start, ev.end, slotStart, slotEnd)) hits.push(ev);
+      daySpans.forEach(function (span) {
+        if (span.start < slotEnd && span.end > slotStart) hits.push(span.ev);
       });
       for (var i = 0; i < hits.length; i++) {
         for (var j = i + 1; j < hits.length; j++) {
@@ -1187,7 +1194,7 @@ function getEventsForCalendars(calendarIds, start, end) {
 
 function eventCacheKey(calendarIds, start, end) {
   return [
-    "ev3",
+    "ev4",
     start && start.getTime ? start.getTime() : "",
     end && end.getTime ? end.getTime() : "",
     (calendarIds || []).join(",")
@@ -1196,32 +1203,16 @@ function eventCacheKey(calendarIds, start, end) {
 
 function snapshotCalendarEvent(id, ev) {
   var title = ev.getTitle() || "";
-  var desc = String(ev.getDescription() || "");
-  if (desc.length > 1200) desc = desc.substring(0, 1200);
   var location = ev.getLocation() || "";
+  var desc = "";
+  // Description and guest lists are the slow Calendar calls. Read the description
+  // only when the room is not already in the title or location.
+  if (!matchAvailRoom(title, "", location)) {
+    desc = String(ev.getDescription() || "");
+    if (desc.length > 500) desc = desc.substring(0, 500);
+  }
   var start = ev.getStartTime();
   var end = ev.getEndTime();
-  var guests = [];
-  var hasRoom = !!matchAvailRoom(title, desc, location);
-  if (!hasRoom) {
-    var extracted = extractRoom(title, desc, location);
-    hasRoom = !!(extracted && extracted.raw && extracted.raw !== "TBC");
-  }
-  // Guest lookup is slow. Only lessons with no room in the title, description, or location need it.
-  if (!hasRoom) {
-    try {
-      var list = ev.getGuestList() || [];
-      var limit = Math.min(list.length, 8);
-      for (var i = 0; i < limit; i++) {
-        guests.push({
-          name: list[i].getName() || "",
-          email: list[i].getEmail() || ""
-        });
-      }
-    } catch (err) {
-      guests = [];
-    }
-  }
   return {
     id: id,
     title: title,
@@ -1229,7 +1220,7 @@ function snapshotCalendarEvent(id, ev) {
     location: location,
     startMs: start ? start.getTime() : 0,
     endMs: end ? end.getTime() : 0,
-    guests: guests
+    guests: []
   };
 }
 

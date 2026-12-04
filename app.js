@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbwdosnkjUcmV3Mbinm-S_JSNVOBW0Vz0OERIcd-B-6bEQGnPbupFNmil6gFN42yJ0iMUw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxOM1rnBeQRfOZkVkYLvgnWvIN1_x7a8zdMBKEjmNijD7FPSbSrjt1rk4ipdr0uhvqO_A/exec";
 /** Must match keys in Code.gs. Change both sides when rotating. */
 const STAFF_KEY = "achievers-wc-staff-2026";
 const TUTOR_KEY = "achievers-tutor";
@@ -15,9 +15,9 @@ const AVAIL_GRID_END_MIN = 21 * 60;
 const AVAIL_PX_PER_MIN = 1.45;
 const API_TIMEOUT_MS = 25000;
 
-async function fetchJson(url) {
+async function fetchJson(url, timeoutMs = API_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal });
     return await res.json();
@@ -1805,7 +1805,17 @@ function checkAvailability() {
   return loadAvailability({ mode: "window" });
 }
 
+let availabilityRequest = null;
+
 async function loadAvailability(opts = {}) {
+  if (availabilityRequest) return availabilityRequest;
+  availabilityRequest = performAvailabilityLoad(opts).finally(() => {
+    availabilityRequest = null;
+  });
+  return availabilityRequest;
+}
+
+async function performAvailabilityLoad(opts = {}) {
   if (!staffMode) return;
   if (!getAvailToken()) {
     updateAvailAuthUI(false);
@@ -1859,7 +1869,7 @@ async function loadAvailability(opts = {}) {
       accessQueryParam() +
       availTokenQueryParam();
 
-    const data = await fetchJson(url);
+    const data = await fetchJson(url, 50000);
 
     if (data?.authRequired) {
       clearAvailToken();
