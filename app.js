@@ -18,30 +18,64 @@ const API_TIMEOUT_MS = 90000;
 let jsonpSeq = 0;
 
 function fetchJson(url, timeoutMs = API_TIMEOUT_MS) {
+  const perTryMs = 12000;
+  const maxTries = 4;
   return new Promise((resolve, reject) => {
-    const cb = `cb_${Date.now()}_${++jsonpSeq}`;
-    const script = document.createElement("script");
+    const started = Date.now();
+    let attempt = 0;
+    let script = null;
+    let cb = "";
+    let timer = null;
     let settled = false;
 
-    const timer = setTimeout(() => {
-      finish(() => reject(new Error("The calendar took too long. Please try again.")));
-    }, timeoutMs);
+    function cleanup() {
+      clearTimeout(timer);
+      if (cb) delete window[cb];
+      if (script) {
+        script.onload = null;
+        script.onerror = null;
+        script.remove();
+      }
+      script = null;
+      cb = "";
+    }
 
     function finish(done) {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      delete window[cb];
-      script.remove();
+      cleanup();
       done();
     }
 
-    window[cb] = data => finish(() => resolve(data));
-    script.onerror = () => finish(() => reject(new Error("Could not reach the calendar.")));
+    function fail(err) {
+      if (settled) return;
+      cleanup();
+      if (attempt >= maxTries || Date.now() - started >= timeoutMs) {
+        settled = true;
+        reject(err);
+        return;
+      }
+      start();
+    }
 
-    const join = url.includes("?") ? "&" : "?";
-    script.src = `${url}${join}callback=${cb}`;
-    document.head.appendChild(script);
+    function start() {
+      attempt += 1;
+      cb = `cb_${Date.now()}_${++jsonpSeq}`;
+      script = document.createElement("script");
+      script.async = true;
+      window[cb] = data => finish(() => resolve(data));
+      script.onerror = () => fail(new Error("Could not reach the calendar."));
+      const join = url.includes("?") ? "&" : "?";
+      script.src = `${url}${join}callback=${cb}&try=${attempt}`;
+      document.head.appendChild(script);
+      const remaining = timeoutMs - (Date.now() - started);
+      timer = setTimeout(
+        () => fail(new Error("The calendar took too long. Please try again.")),
+        Math.max(1, Math.min(perTryMs, remaining))
+      );
+    }
+
+    start();
   });
 }
 
