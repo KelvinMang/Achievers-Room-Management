@@ -130,9 +130,11 @@ var PAREN_NOISE = {
 };
 
 var JSONP_CALLBACK = "";
+var FRAME_RID = "";
 
 function doGet(e) {
   JSONP_CALLBACK = sanitizeJsonpCallback(e && e.parameter && e.parameter.callback);
+  FRAME_RID = sanitizeFrameRid(e && e.parameter && e.parameter.rid);
   try {
     var params = (e && e.parameter) || {};
     var mode = String(params.mode || "search").toLowerCase().trim();
@@ -172,8 +174,15 @@ function sanitizeJsonpCallback(value) {
   return "";
 }
 
+function sanitizeFrameRid(value) {
+  var rid = String(value || "");
+  if (/^r\d+_\d+$/.test(rid)) return rid;
+  return "";
+}
+
 function doPost(e) {
   JSONP_CALLBACK = "";
+  FRAME_RID = "";
   var body = {};
   try {
     if (e && e.postData && e.postData.contents) {
@@ -1309,6 +1318,19 @@ function writeEventCache(cache, key, snaps) {
 
 function json(data) {
   var text = JSON.stringify(data);
+  if (FRAME_RID) {
+    var safe = text.replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    var html =
+      "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>" +
+      "var msg={rid:" +
+      JSON.stringify(FRAME_RID) +
+      ",payload:" +
+      safe +
+      "};" +
+      "try{window.top.postMessage(msg,\"*\");}catch(e){try{window.parent.postMessage(msg,\"*\");}catch(e2){}}" +
+      "</script></body></html>";
+    return HtmlService.createHtmlOutput(html).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
   if (JSONP_CALLBACK) {
     return ContentService.createTextOutput(JSONP_CALLBACK + "(" + text + ");").setMimeType(
       ContentService.MimeType.JAVASCRIPT
